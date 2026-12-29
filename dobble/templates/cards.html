@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Cards · Dobble generator{% endblock %}
+{% block page %}table{% endblock %}
+{% block main %}
+<section class="intro">
+  <div>
+    <h1>{{ cards|length }} cards</h1>
+    <p>Any two share exactly one symbol. Pick two to see which.</p>
+  </div>
+  <form class="settings" method="post" action="{{ url_for('set_deck') }}">
+    <label>Symbols per card
+      <select name="per_card" autocomplete="off">
+        {% for size, needed in sizes.items() %}
+        <option value="{{ size }}" {{ "selected" if size == state.per_card }}>{{ size }} ({{ needed }} photos)</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Seed <input name="seed" type="number" min="0" max="{{ max_seed }}" value="{{ state.seed }}" required autocomplete="off"></label>
+    <button>Apply</button>
+    <button class="primary" name="random" value="1" formnovalidate>Shuffle</button>
+  </form>
+</section>
+
+<div class="cards">
+  {% for card in cards %}
+  <button class="card" data-card="{{ loop.index0 }}" aria-pressed="false">
+    <svg viewBox="-1.05 -1.05 2.1 2.1" aria-hidden="true">
+      <circle class="face" r="1"/>
+      {% for number, spot in card %}
+      {% set image = state.image(number) %}
+      <g data-symbol="{{ number }}" data-name="{{ state.ideas.get(number, '') }}">
+        {% if image %}
+        <image href="{{ url_for('image', image_id=image.id) }}" width="{{ image.width }}" height="{{ image.height }}"
+          transform="translate({{ spot.x }} {{ spot.y }}) rotate({{ spot.rotation }}) scale({{ spot.radius / image.reach }}) translate({{ -image.width / 2 }} {{ -image.height / 2 }})"/>
+        {% else %}
+        <circle cx="{{ spot.x }}" cy="{{ spot.y }}" r="{{ spot.radius }}" fill="{{ colors[number][0] }}"/>
+        <text x="{{ spot.x }}" y="{{ spot.y }}" font-size="{{ spot.radius * 0.8 }}" fill="{{ colors[number][1] }}">{{ number }}</text>
+        {% endif %}
+      </g>
+      {% endfor %}
+    </svg>
+    Card {{ loop.index0 }}
+  </button>
+  {% endfor %}
+</div>
+<div id="match" role="status" hidden></div>
+<script src="{{ url_for('static', filename='cards.js') }}"></script>
+{% endblock %}

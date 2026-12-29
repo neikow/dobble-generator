@@ -1,0 +1,15 @@
+{
+  "worktree": {
+    "setup": [
+      "[ ! -f \"$PASEO_SOURCE_CHECKOUT_PATH/.env\" ] || cp -n \"$PASEO_SOURCE_CHECKOUT_PATH/.env\" .env || true",
+      "uv sync"
+    ],
+    "servicePorts": { "range": "4200-4299" }
+  },
+  "scripts": {
+    "web": {
+      "type": "service",
+      "command": "uv run --env-file .env flask --app dobble.web run --debug --no-debugger --host 127.0.0.1 --port $PASEO_PORT"
+    }
+  }
+}

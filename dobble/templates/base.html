@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Dobble generator{% endblock %}</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<body class="{% block page %}{% endblock %}">
+{% block body %}
+<header>
+  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='favicon.svg') }}" alt="" width="32" height="32">Dobble generator</a>
+  <nav>
+    <a href="{{ url_for('index') }}" {% if request.endpoint == "index" %}aria-current="page"{% endif %}>Collection</a>
+    <a href="{{ url_for('cards') }}" {% if request.endpoint == "cards" %}aria-current="page"{% endif %}>Cards</a>
+  </nav>
+  <form method="post" action="{{ url_for('logout') }}"><button class="quiet">Sign out</button></form>
+</header>
+<main>{% block main %}{% endblock %}</main>
+{% endblock %}
+</body>
+</html>

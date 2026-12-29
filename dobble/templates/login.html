@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block page %}table login{% endblock %}
+{% block body %}
+<form method="post">
+  <h1>Dobble generator</h1>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus
+    {% if error %}aria-describedby="error"{% endif %}>
+  {% if error %}<p id="error" class="error" role="alert">{{ error }}</p>{% endif %}
+  <button class="primary">Sign in</button>
+</form>
+{% endblock %}

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Collection · Dobble generator{% endblock %}
+
+{% macro tile(number, category) %}
+{% set image = state.image(number) %}
+{% set unused = number >= total %}
+{% set color, ink = ("#c9cfcc", "#18211f") if unused else colors[number] %}
+<li data-slot="{{ number }}" data-image="{{ image.id if image }}" {% if unused %}class="unused"{% endif %}>
+  <div class="thumb">
+    {% if image %}
+    {# Sized as on the cards: the farthest visible pixel touches the edge of the circle. #}
+    <div class="disc photo">
+      <img src="{{ url_for('image', image_id=image.id) }}" alt="{{ image.name }}" title="{{ image.name }}" loading="lazy" draggable="false"
+        style="width: {{ image.width / image.reach * 50 }}%; height: {{ image.height / image.reach * 50 }}%">
+    </div>
+    <span class="number" style="background: {{ color }}; color: {{ ink }}">{{ number }}</span>
+    {% else %}
+    <label class="disc" style="background: {{ color }}; color: {{ ink }}">
+      <strong>{{ number }}</strong> Add photo
+      <input class="picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+        aria-label="Add photo for #{{ number }}" data-slot="{{ number }}">
+    </label>
+    {% endif %}
+    <span class="handle" aria-hidden="true">⠿</span>
+  </div>
+  <textarea class="idea" rows="2" placeholder="Idea…" maxlength="{{ max_idea }}" aria-label="Idea for #{{ number }}"
+    autocomplete="off" data-url="{{ url_for('set_idea', slot=number) }}">{{ state.ideas.get(number, "") }}</textarea>
+  <div class="actions">
+    <select class="move" aria-label="Move #{{ number }} to another category" autocomplete="off">
+      <option value="" selected disabled>Move…</option>
+      {% for other in groups if other != category %}
+      <option value="{{ other }}" data-target>{{ other or "No category" }}</option>
+      {% endfor %}
+    </select>
+    {% if image %}
+    <form class="delete" method="post" action="{{ url_for('delete_image', image_id=image.id) }}">
+      <button class="quiet icon" aria-label="Remove photo #{{ number }}" title="Remove photo">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 4.500h13M7 4.500v-2h4v2M4 4.500l.8 11h8.400l.8-11M7.500 8v4.500M10.500 8v4.500"/></svg>
+      </button>
+    </form>
+    {% endif %}
+  </div>
+  {% if unused %}<small>Not used with {{ state.per_card }} symbols per card</small>{% endif %}
+</li>
+{% endmacro %}
+
+{% block main %}
+<section class="intro">
+  <div class="progress">
+    <h1>{% if photos == total %}All {{ total }} photos are in{% else %}{{ photos }} of {{ total }} photos{% endif %}</h1>
+    <div class="bar" aria-hidden="true">
+      <i class="photos" style="width: {{ photos / total * 100 }}%"></i><i class="ideas" style="width: {{ ideas / total * 100 }}%"></i>
+    </div>
+    {% if photos < total %}
+    <p>{{ ideas }} idea{{ "" if ideas == 1 else "s" }} waiting for a photo, {{ total - photos - ideas }} slot{{ "" if total - photos - ideas == 1 else "s" }} without an idea.</p>
+    {% endif %}
+  </div>
+  <label class="button primary">Add photos
+    <input class="picker" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif">
+  </label>
+</section>
+
+<div id="slots" data-upload="{{ url_for('upload') }}" data-swap="{{ url_for('swap') }}" data-move="{{ url_for('move') }}">
+  {% for category, numbers in groups.items() %}
+  <div class="category" data-category="{{ category }}">
+    <div class="heading">
+      <h2>{{ category or "No category" }}</h2>
+      {% if numbers %}<span>{{ numbers|select("in", filled)|list|length }} of {{ numbers|length }} photos</span>{% endif %}
+      {% if category %}
+      <form class="delete-category" method="post" action="{{ url_for('delete_category') }}">
+        <button class="quiet" name="name" value="{{ category }}" aria-label="Delete category {{ category }}">Delete category</button>
+      </form>
+      {% endif %}
+    </div>
+    <ul class="slots">
+      {% for number in numbers %}{{ tile(number, category) }}{% endfor %}
+      {% if category %}
+      <li class="new"><button class="add disc"><strong aria-hidden="true">+</strong> Add a slot</button></li>
+      {% elif not numbers %}
+      <li class="nothing">Everything is sorted. Photos added in bulk arrive here.</li>
+      {% endif %}
+    </ul>
+    {% if not category and blank %}
+    <details id="blank">
+      <summary>{{ blank|length }} blank slot{{ "" if blank|length == 1 else "s" }}</summary>
+      <ul class="slots">{% for number in blank %}{{ tile(number, category) }}{% endfor %}</ul>
+    </details>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<form class="new-category" method="post" action="{{ url_for('add_category') }}">
+  <label>New category <input name="name" maxlength="{{ max_category }}" required autocomplete="off" placeholder="Pets, Travel…"></label>
+  <button>Create</button>
+</form>
+
+<div id="notice" role="status" hidden></div>
+<script src="{{ url_for('static', filename='collection.js') }}"></script>
+{% endblock %}
