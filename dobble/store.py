@@ -50,6 +50,7 @@ class Store:
         self.images.mkdir(parents=True, exist_ok=True)
         self._file = root / "state.json"
         self._lock = threading.Lock()
+        self._changed = threading.Condition()
 
     def load(self) -> State:
         raw = json.loads(self._file.read_text("utf-8")) if self._file.exists() else DEFAULTS
@@ -66,6 +67,22 @@ class Store:
         temp = self._file.with_suffix(".tmp")
         temp.write_text(json.dumps(asdict(state), indent=2), "utf-8")
         os.replace(temp, self._file)
+        with self._changed:
+            self._changed.notify_all()
+
+    def revision(self) -> str:
+        """Differs after every change. Read from the file, so it survives a restart."""
+        try:
+            stat = self._file.stat()
+        except FileNotFoundError:
+            return "0"
+        return f"{stat.st_ino}-{stat.st_mtime_ns}"
+
+    def wait_for_change(self, revision: str, timeout: float) -> str:
+        """Return the current revision once it isn't `revision` any more, or after `timeout`."""
+        with self._changed:
+            self._changed.wait_for(lambda: self.revision() != revision, timeout)
+        return self.revision()
 
     def path(self, image_id: str) -> Path:
         return self.images / f"{image_id}.webp"

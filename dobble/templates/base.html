@@ -15,7 +15,10 @@
   </nav>
   <form method="post" action="{{ url_for('logout') }}"><button class="quiet">Sign out</button></form>
 </header>
-<main>{% block main %}{% endblock %}</main>
+<main data-revision="{{ revision }}" data-version="{{ version }}" data-events="{{ url_for('events') }}">{% block main %}{% endblock %}</main>
+<div id="notice" role="status" hidden></div>
+<script src="{{ url_for('static', filename='vendor/idiomorph.min.js') }}"></script>
+{% block scripts %}{% endblock %}
 {% endblock %}
 </body>
 </html>

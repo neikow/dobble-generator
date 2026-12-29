@@ -5,7 +5,7 @@
 {% set image = state.image(number) %}
 {% set unused = number >= total %}
 {% set color, ink = ("#c9cfcc", "#18211f") if unused else colors[number] %}
-<li data-slot="{{ number }}" data-image="{{ image.id if image }}" {% if unused %}class="unused"{% endif %}>
+<li data-slot="{{ number }}" data-image="{{ image.id if image }}" id="slot-{{ number }}" {% if unused %}class="unused"{% endif %}>
   <div class="thumb">
     {% if image %}
     {# Sized as on the cards: the farthest visible pixel touches the edge of the circle. #}
@@ -33,7 +33,7 @@
       {% endfor %}
     </select>
     {% if image %}
-    <form class="delete" method="post" action="{{ url_for('delete_image', image_id=image.id) }}">
+    <form method="post" data-confirm="Remove this photo for everyone? Its idea stays." action="{{ url_for('delete_image', image_id=image.id) }}">
       <button class="quiet icon" aria-label="Remove photo #{{ number }}" title="Remove photo">
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 4.500h13M7 4.500v-2h4v2M4 4.500l.8 11h8.400l.8-11M7.500 8v4.500M10.500 8v4.500"/></svg>
       </button>
@@ -67,7 +67,7 @@
       <h2>{{ category or "No category" }}</h2>
       {% if numbers %}<span>{{ numbers|select("in", filled)|list|length }} of {{ numbers|length }} photos</span>{% endif %}
       {% if category %}
-      <form class="delete-category" method="post" action="{{ url_for('delete_category') }}">
+      <form method="post" data-confirm="Delete this category? Its photos and ideas are kept, without a category." action="{{ url_for('delete_category') }}">
         <button class="quiet" name="name" value="{{ category }}" aria-label="Delete category {{ category }}">Delete category</button>
       </form>
       {% endif %}
@@ -95,6 +95,5 @@
   <button>Create</button>
 </form>
 
-<div id="notice" role="status" hidden></div>
-<script src="{{ url_for('static', filename='collection.js') }}"></script>
 {% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='collection.js') }}"></script>{% endblock %}

@@ -1,55 +1,36 @@
+import { hide, hold, refresh, release, show, showError, showSignedOut } from "./live.js";
+
+// Listeners sit on <main> rather than on each slot: updates add, move and remove slots.
+const main = document.querySelector("main");
 const urls = document.getElementById("slots").dataset;
-const notice = document.getElementById("notice");
-const pickers = [...document.querySelectorAll(".picker")];
-const ideas = [...document.querySelectorAll(".idea")];
 
-// --- Messages: one bar at the bottom of the screen, visible wherever you scrolled ---
+// --- Photos: uploaded one at a time ---
 
-function show(messages, { error = false, action = null } = {}) {
-  notice.replaceChildren(...[messages].flat().map(text => {
-    const line = document.createElement("p");
-    line.textContent = text;
-    return line;
-  }));
-  if (action) {
-    const button = document.createElement("button");
-    button.textContent = action.label;
-    button.onclick = action.run;
-    notice.append(button);
-  }
-  notice.classList.toggle("error", error);
-  notice.hidden = false;
-}
+let uploading = false;
 
-const dismiss = { label: "Close", run: () => (notice.hidden = true) };
+main.addEventListener("click", event => {
+  if (uploading && event.target.matches(".picker")) event.preventDefault();
+});
+main.addEventListener("change", event => {
+  if (event.target.matches(".picker")) uploadAll([...event.target.files], event.target);
+});
 
-function showError(messages) {
-  show(messages, { error: true, action: dismiss });
-}
-
-// --- Photos: upload one at a time, then reload to show them ---
-
-for (const picker of pickers) {
-  picker.addEventListener("change", () => uploadAll([...picker.files], picker.dataset.slot));
-}
-
-async function uploadAll(files, slot) {
-  if (!files.length) return;
-  pickers.forEach(picker => (picker.disabled = true));
+async function uploadAll(files, picker) {
+  if (!files.length || uploading) return;
+  uploading = true;
+  const slot = picker.dataset.slot;
+  picker.value = ""; // so the same file can be chosen again
   const failed = [];
   for (const [i, file] of files.entries()) {
     show(files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : "Uploading…");
     const error = await send(file, slot);
     if (error) failed.push(`${file.name}: ${error}`);
   }
+  uploading = false;
+  await refresh();
+  if (!failed.length) return hide();
   const added = files.length - failed.length;
-  const saved = await saveAllIdeas();
-  if (!failed.length && saved) return location.reload();
-  pickers.forEach(picker => { picker.disabled = false; picker.value = ""; });
-  if (!failed.length) return; // the unsaved idea is already reported
-  if (!added) return showError(failed);
-  const reload = { label: "Show them", run: () => location.reload() };
-  show([`${added} of ${files.length} photos added.`, ...failed], { error: true, action: reload });
+  showError(added ? [`${added} of ${files.length} photos added.`, ...failed] : failed);
 }
 
 async function send(file, slot) {
@@ -67,48 +48,49 @@ async function send(file, slot) {
   }
 }
 
-for (const form of document.querySelectorAll(".delete")) {
-  form.addEventListener("submit", event => {
-    if (!confirm("Remove this photo for everyone? Its idea stays.")) event.preventDefault();
-  });
-}
-
-// --- Ideas: each is saved as soon as its field is left. One request per slot, so two
-// people can fill in different slots at the same time. ---
+// --- Ideas: each is saved as soon as its field is left ---
 
 const saving = new Set();
+
+main.addEventListener("change", event => {
+  if (event.target.matches(".idea")) startSaving(event.target);
+});
+main.addEventListener("keydown", event => {
+  if (!event.target.matches(".idea") || event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  const ideas = [...main.querySelectorAll(".idea")];
+  const next = ideas[ideas.indexOf(event.target) + 1];
+  event.target.blur();
+  if (next?.checkVisibility()) next.focus();
+});
 
 function startSaving(input) {
   const job = saveIdea(input).finally(() => saving.delete(job));
   saving.add(job);
 }
 
-for (const input of ideas) {
-  input.addEventListener("change", () => startSaving(input));
-  input.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    const next = ideas[ideas.indexOf(input) + 1];
-    input.blur();
-    if (next?.checkVisibility()) next.focus();
-  });
-}
-
-// Call before reloading, which would drop ideas still being typed.
+// Call before moving slots: a half-typed idea would otherwise end up in the wrong one.
 async function saveAllIdeas() {
-  ideas.filter(input => input.value !== input.defaultValue).forEach(startSaving);
+  for (const input of main.querySelectorAll(".idea")) {
+    if (input.value !== input.defaultValue) startSaving(input);
+  }
   await Promise.allSettled(saving);
-  return !document.querySelector(".idea.failed");
+  return !main.querySelector(".idea.failed");
 }
 
 async function saveIdea(input) {
   const number = input.closest("li").dataset.slot;
+  const typed = input.value;
   let saved = false;
   try {
-    const body = new URLSearchParams({ idea: input.value });
+    const body = new URLSearchParams({ idea: typed });
     const response = await fetch(input.dataset.url, { method: "POST", body, keepalive: true });
     saved = response.ok;
-    if (saved) input.defaultValue = (await response.json()).idea;
+    if (saved) {
+      const { idea } = await response.json();
+      if (input.value === typed) input.value = idea; // unless they typed on meanwhile
+      input.defaultValue = idea;
+    }
   } catch { /* offline: reported below */ }
   input.classList.toggle("failed", !saved);
   input.classList.toggle("saved", saved);
@@ -117,61 +99,43 @@ async function saveIdea(input) {
 
 // --- Categories ---
 
-for (const form of document.querySelectorAll(".delete-category")) {
-  form.addEventListener("submit", event => {
-    if (!confirm("Delete this category? Its photos and ideas are kept, without a category.")) event.preventDefault();
-  });
-}
-
-for (const select of document.querySelectorAll(".move")) {
-  select.addEventListener("change", async () => {
-    const moved = await move(select.closest("li"), select.value);
-    if (!moved) select.selectedIndex = 0;
-  });
-}
+main.addEventListener("change", async event => {
+  const select = event.target;
+  if (!select.matches(".move")) return;
+  const category = select.value;
+  select.selectedIndex = 0;
+  select.blur();
+  move(select.closest("li"), category);
+});
 
 // "Add a slot" brings in the first blank slot, ready for typing.
-for (const button of document.querySelectorAll(".add")) {
-  button.addEventListener("click", async () => {
-    const blank = [...document.querySelectorAll("#blank li")].find(li => !li.querySelector(".idea").value.trim());
-    if (!blank) return showError("No blank slot is left. Move one from another category instead.");
-    sessionStorage.setItem("focus", blank.dataset.slot);
-    const moved = await move(blank, button.closest(".category").dataset.category);
-    if (!moved) sessionStorage.removeItem("focus");
-  });
-}
-
-const added = sessionStorage.getItem("focus");
-sessionStorage.removeItem("focus");
-if (added) document.querySelector(`li[data-slot="${added}"] .idea`)?.focus();
-
-// Keep the blank slots open across reloads.
-const blanks = document.getElementById("blank");
-if (blanks) {
-  blanks.open = sessionStorage.getItem("blank") === "open";
-  blanks.addEventListener("toggle", () => sessionStorage.setItem("blank", blanks.open ? "open" : ""));
-}
+main.addEventListener("click", async event => {
+  const button = event.target.closest(".add");
+  if (!button) return;
+  const blank = [...main.querySelectorAll("#blank li")].find(li => !li.querySelector(".idea").value.trim());
+  if (!blank) return showError("No blank slot is left. Move one from another category instead.");
+  const { slot } = blank.dataset;
+  if (await move(blank, button.closest(".category").dataset.category)) {
+    main.querySelector(`li[data-slot="${slot}"] .idea`)?.focus();
+  }
+});
 
 // --- Drag a slot onto another in its category to swap them, or anywhere in another
 // category to move it there. Pointer events work for both mouse and touch, unlike the
 // browser's own drag and drop. ---
 
-let busy = false;
-
-for (const thumb of document.querySelectorAll(".thumb")) {
-  thumb.addEventListener("pointerdown", event => {
-    const canDrag = event.pointerType === "mouse" || event.target.closest(".handle");
-    if (busy || !canDrag || !event.isPrimary || event.button !== 0) return;
-    drag(thumb, event);
-  });
-}
+main.addEventListener("pointerdown", event => {
+  const thumb = event.target.closest(".thumb");
+  const canDrag = event.pointerType === "mouse" || event.target.closest(".handle");
+  if (thumb && canDrag && event.isPrimary && event.button === 0) drag(thumb, event);
+});
 
 function drag(thumb, start) {
   const source = thumb.closest("li");
   const listeners = new AbortController();
   let { clientX: x, clientY: y } = start;
   let ghost = null, target = null, frame = 0;
-  busy = true;
+  hold();
 
   const lift = () => {
     // Not earlier: capturing would stop a plain click from opening the file picker.
@@ -211,10 +175,11 @@ function drag(thumb, start) {
     ghost?.remove();
     source.classList.remove("dragged");
     target?.classList.remove("target");
-    busy = false;
-    if (!drop || !target) return;
-    if (target.matches(".category")) move(source, target.dataset.category);
-    else swap(source, target);
+    if (drop && target) {
+      if (target.matches(".category")) move(source, target.dataset.category);
+      else swap(source, target);
+    }
+    release();
   };
 
   const on = (type, handler) => document.addEventListener(type, handler, { signal: listeners.signal });
@@ -247,28 +212,17 @@ function move(slot, category) {
   return change("move", { slot: slot.dataset.slot, image: slot.dataset.image, category });
 }
 
-// Send a change to the server and reload to show it. Returns false if it failed.
+// Returns whether the change was made.
 async function change(action, fields) {
-  if (busy) return false;
-  busy = true;
+  if (!(await saveAllIdeas())) return false;
   let status = 0;
-  // Reloading would lose an idea that failed to save.
-  if (!(await saveAllIdeas())) {
-    busy = false;
-    return false;
-  }
   try {
     const response = await fetch(urls[action], { method: "POST", body: new URLSearchParams(fields) });
-    if (response.ok) {
-      location.reload();
-      return true;
-    }
     status = response.status;
   } catch { /* offline: reported below */ }
-  busy = false;
-  showError(
-    status === 409 ? "Nothing was moved: someone else changed this. Reload the page to see the latest version."
-    : status === 401 ? "Nothing was moved: you were signed out. Reload the page."
-    : "Nothing was moved. Try again.");
-  return false;
+  if (status === 401) return showSignedOut(), false;
+  if (status === 200 || status === 409) await refresh();
+  if (status === 409) showError("Nothing was moved: someone else changed this at the same moment.");
+  else if (status !== 200) showError("Nothing was moved. Try again.");
+  return status === 200;
 }

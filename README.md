@@ -14,9 +14,25 @@ Needs [uv](https://docs.astral.sh/uv/).
 In Paseo, start the `web` service instead (see `paseo.json`). Keep `--no-debugger`:
 Flask's debugger can run code, and the dev service is reachable from outside this machine.
 
-Images and settings are stored in `data/`. Run a single server process.
+Images and settings are stored in `data/`.
+
+## Production
+
+Every push to `main` runs the tests, then `scripts/image.sh --push`: it builds
+`ghcr.io/neikow/dobble-generator:latest`, starts it with production's restrictions, tries it and
+publishes it. Once a new version is deployed, open pages reload themselves. When GitHub Actions
+is unavailable, run the tests and the script by hand.
+
+The image listens on 8080, stores everything in `/data` and needs `DOBBLE_PASSWORD`. Put it
+behind an HTTPS proxy that sets `X-Forwarded-For` and `X-Forwarded-Proto`. Keep it to one server
+process: changes are guarded and announced within it.
 
 ## How it works
+
+Changes appear at once for everyone. Each open page listens to `/events` (server-sent events),
+which sends a new revision after every change; the page then fetches itself and applies the
+differences ([Idiomorph](https://github.com/bigskysoftware/idiomorph), in `static/vendor`),
+leaving half-typed text alone.
 
 Images fill numbered slots, and the deck is built from slot numbers. The seed and the
 number of symbols per card alone decide the deck, so adding an image never reshuffles it.

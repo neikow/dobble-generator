@@ -10,7 +10,7 @@ from collections import deque
 from datetime import timedelta
 from pathlib import Path
 
-from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -23,7 +23,8 @@ from .store import Store
 MAX_SEED = 999_999_999
 MAX_SLOTS = max(map(symbols_needed, DIFFERENCE_SETS))
 MAX_IDEA, MAX_CATEGORY = 100, 40  # characters
-MAX_FAILURES, FAILURE_WINDOW = 10, 60  # wrong passwords allowed, per seconds
+MAX_FAILURES, FAILURE_WINDOW = 10, 60  # wrong passwords allowed per address, per seconds
+HEARTBEAT = 15  # seconds; keeps proxies from cutting /events, and notices closed pages
 
 
 class SessionInterface(SecureCookieSessionInterface):
@@ -38,7 +39,8 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
     store = Store(Path(data_dir or os.environ.get("DOBBLE_DATA") or "data").resolve())
 
     app = Flask(__name__)
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_host=0)
+    version = _version(Path(app.root_path))
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)
     app.session_interface = SessionInterface()
     # Mixing the password in means changing it signs everyone out.
     app.secret_key = hashlib.sha256(_secret(store.root) + password.encode()).digest()
@@ -48,7 +50,7 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
         SESSION_COOKIE_NAME="dobble",
         SESSION_COOKIE_SAMESITE="Lax",
     )
-    failures: deque[float] = deque()
+    failures: dict[str, deque[float]] = {}  # by client address
     failures_lock = threading.Lock()
 
     @app.before_request
@@ -59,7 +61,7 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
             "same-origin",
         ):
             abort(403)  # a form on another site
-        if request.endpoint in ("login", "static") or session.get("ok"):
+        if request.endpoint in ("login", "static", "healthz") or session.get("ok"):
             return None
         return redirect(url_for("login")) if request.method == "GET" else abort(401)
 
@@ -69,14 +71,19 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
             return render_template("login.html")
         with failures_lock:
             now = time.monotonic()
-            while failures and now - failures[0] > FAILURE_WINDOW:
-                failures.popleft()
-            if len(failures) >= MAX_FAILURES:
+            for address, times in list(failures.items()):
+                while times and now - times[0] > FAILURE_WINDOW:
+                    times.popleft()
+                if not times:
+                    del failures[address]
+            mine = failures.get(request.remote_addr, deque())
+            if len(mine) >= MAX_FAILURES:
                 message = "Too many wrong passwords. Try again in a minute."
                 return render_template("login.html", error=message), 429
             given = request.form.get("password", "")
             if not hmac.compare_digest(given.encode(), password.encode()):
-                failures.append(now)
+                mine.append(now)
+                failures[request.remote_addr] = mine
                 return render_template("login.html", error="Wrong password."), 401
         session.permanent = True
         session["ok"] = True
@@ -87,9 +94,33 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
         session.clear()
         return redirect(url_for("login"))
 
+    @app.get("/healthz")
+    def healthz():
+        store.load()
+        return "ok"
+
+    @app.get("/events")
+    def events():
+        """Server-sent events: the revision, now and after every change.
+
+        Holds a server thread for as long as the page is open.
+        """
+
+        def stream():
+            sent = None
+            while True:
+                revision = store.wait_for_change(sent, HEARTBEAT) if sent else store.revision()
+                yield f"data: {revision}\n\n" if revision != sent else ": still here\n\n"
+                sent = revision
+
+        # no-transform: a proxy compressing this could hold messages back.
+        headers = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
+        return Response(stream(), mimetype="text/event-stream", headers=headers)
+
     @app.get("/")
     def index():
         """The collection: photos and ideas, by category."""
+        revision = store.revision()  # before load(): at worst the page refreshes once too often
         state = store.load()
         total = symbols_needed(state.per_card)
         filled = [slot for slot, image in enumerate(state.slots) if image]
@@ -105,6 +136,8 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
                 blank.append(slot)
         return render_template(
             "collection.html",
+            revision=revision,
+            version=version,
             state=state,
             total=total,
             groups=groups,
@@ -119,11 +152,14 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
 
     @app.get("/cards")
     def cards():
+        revision = store.revision()
         state = store.load()
         total = symbols_needed(state.per_card)
         deck = generate_deck(range(total), state.per_card, state.seed)
         return render_template(
             "cards.html",
+            revision=revision,
+            version=version,
             state=state,
             cards=[
                 list(zip(card, layout_card(len(card), state.seed, i), strict=True))
@@ -220,6 +256,12 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
 def _colors(total: int) -> list[tuple[str, str]]:
     """Background and text color of each slot's number."""
     return [(color, ink_for(color)) for color in make_palette(total)]
+
+
+def _version(root: Path) -> str:
+    """Changes when the page or its scripts do, so open pages know to reload."""
+    files = sorted(p for folder in ("static", "templates") for p in (root / folder).rglob("*.*"))
+    return hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()[:12]
 
 
 def _secret(root: Path) -> bytes:

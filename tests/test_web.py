@@ -1,8 +1,10 @@
 import io
 import re
 import tempfile
+import time
 import unittest
 import unittest.mock
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -48,7 +50,7 @@ class WebCase(unittest.TestCase):
 
 class LoginTests(WebCase):
     def test_everything_needs_the_password(self):
-        for path in ("/", "/cards", "/images/abc"):
+        for path in ("/", "/cards", "/events", "/images/abc"):
             response = self.client.get(path)
             self.assertEqual((response.status_code, response.location), (302, "/login"))
         for path in ("/deck", "/images", "/images/abc/delete", "/ideas/0", "/swap", "/move", "/categories", "/categories/delete", "/logout"):
@@ -62,6 +64,18 @@ class LoginTests(WebCase):
         for _ in range(MAX_FAILURES):
             self.client.post("/login", data={"password": "nope"})
         self.assertEqual(self.client.post("/login", data={"password": "secret"}).status_code, 429)
+
+    def test_guessing_blocks_only_that_address(self):
+        for _ in range(MAX_FAILURES):
+            self.client.post("/login", data={"password": "x"}, headers={"X-Forwarded-For": "1.2.3.4"})
+        for address, status in (("1.2.3.4", 429), ("5.6.7.8", 302)):
+            response = self.client.post(
+                "/login", data={"password": "secret"}, headers={"X-Forwarded-For": address}
+            )
+            self.assertEqual(response.status_code, status)
+
+    def test_health_check_is_public(self):
+        self.assertEqual(self.client.get("/healthz").text, "ok")
 
     def test_logout(self):
         self.login()
@@ -298,6 +312,43 @@ class DeckTests(WebCase):
     def test_file_name_is_escaped(self):
         self.upload(picture(), "<script>x.png")
         self.assertNotIn("<script>x", self.page())
+
+
+class LiveUpdateTests(WebCase):
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def revision(self, path="/"):
+        return re.search(r'data-revision="(.*?)"', self.page(path))[1]
+
+    def test_page_shows_the_current_revision(self):
+        before = self.revision()
+        self.assertEqual(before, self.revision("/cards"))
+        self.idea(1, "cat")
+        self.assertNotEqual(before, self.revision())
+
+    def test_every_change_is_announced_at_once(self):
+        with self.client.get("/events") as response:
+            self.assertEqual(response.mimetype, "text/event-stream")
+            events = iter(response.response)
+            self.assertEqual(next(events), f"data: {self.revision()}\n\n".encode())
+            other = self.app.test_client()
+            other.post("/login", data={"password": "secret"})
+            for path, data in (
+                ("/ideas/3", {"idea": "cat"}),
+                ("/move", {"slot": 3, "category": "Family"}),
+                ("/swap", {"a": 3, "b": 4}),
+                ("/categories", {"name": "Pets"}),
+                ("/categories/delete", {"name": "Pets"}),
+                ("/deck", {"seed": 5, "per_card": 6}),
+            ):
+                with self.subTest(path), ThreadPoolExecutor() as pool:
+                    waiting = pool.submit(next, events)
+                    start = time.monotonic()
+                    self.assertLess(other.post(path, data=data).status_code, 400)
+                    self.assertTrue(waiting.result(5).startswith(b"data: "))
+                    self.assertLess(time.monotonic() - start, 2)
 
 
 class ImageTests(unittest.TestCase):
