@@ -47,6 +47,7 @@ import base64, sys
 sys.stdout.buffer.write(base64.b64decode("R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBADs="))
 PY
 check "accepts a photo"
+[[ $(get -o /dev/null -w '%{content_type}' "$(url)/cards.pdf?diameter=8.5&tolerance=2&margin=5") == application/pdf ]] && check "exports a PDF"
 [[ $(get --max-time 3 "$(url)/events" 2>/dev/null || true) == "data: "* ]] && check "announces changes"
 docker restart -t 10 "$name" >/dev/null
 wait_up

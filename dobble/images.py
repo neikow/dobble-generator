@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
 MAX_PIXELS = 60_000_000  # a 48 MP phone photo fits
 MAX_SIDE = 1024  # plenty for a symbol printed at 300 dpi
+MAX_BACK_SIDE = 2400  # a back fills the whole card: 20 cm at 300 dpi
 
 
 class ImageError(ValueError):
@@ -25,7 +26,7 @@ class Processed:
     reach: float  # px from the center to the farthest visible pixel
 
 
-def process_image(data: bytes) -> Processed:
+def process_image(data: bytes, max_side: int = MAX_SIDE) -> Processed:
     try:
         image = Image.open(io.BytesIO(data), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
@@ -34,7 +35,7 @@ def process_image(data: bytes) -> Processed:
         profile = image.info.get("icc_profile") if image.mode in ("RGB", "RGBA", "P") else None
         if image.mode == "P":
             image = image.convert("RGBA")
-        image.thumbnail((MAX_SIDE * 2, MAX_SIDE * 2))
+        image.thumbnail((max_side * 2, max_side * 2))
         image = ImageOps.exif_transpose(image).convert("RGBA")
     except ImageError:
         raise
@@ -45,7 +46,7 @@ def process_image(data: bytes) -> Processed:
     if box is None:
         raise ImageError("the image is completely transparent")
     image = image.crop(box)
-    image.thumbnail((MAX_SIDE, MAX_SIDE))
+    image.thumbnail((max_side, max_side))
 
     # Hashing pixels, not the file, spots the same picture saved twice.
     digest = hashlib.sha256(repr(image.size).encode() + image.tobytes()).hexdigest()

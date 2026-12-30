@@ -50,10 +50,10 @@ class WebCase(unittest.TestCase):
 
 class LoginTests(WebCase):
     def test_everything_needs_the_password(self):
-        for path in ("/", "/cards", "/events", "/images/abc"):
+        for path in ("/", "/cards", "/cards.pdf", "/print", "/events", "/images/abc"):
             response = self.client.get(path)
             self.assertEqual((response.status_code, response.location), (302, "/login"))
-        for path in ("/deck", "/images", "/images/abc/delete", "/ideas/0", "/swap", "/move", "/categories", "/categories/delete", "/logout"):
+        for path in ("/deck", "/back", "/back/delete", "/images", "/images/abc/delete", "/ideas/0", "/swap", "/move", "/categories", "/categories/delete", "/logout"):
             self.assertEqual(self.client.post(path).status_code, 401)
 
     def test_wrong_password(self):
@@ -312,6 +312,68 @@ class DeckTests(WebCase):
     def test_file_name_is_escaped(self):
         self.upload(picture(), "<script>x.png")
         self.assertNotIn("<script>x", self.page())
+
+
+class PrintTests(WebCase):
+    SETTINGS = {"paper": "A4", "diameter": 8.5, "tolerance": 2, "margin": 5}
+
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def back(self, data):
+        return self.client.post("/back", data={"image": (io.BytesIO(data), "back.png")})
+
+    def files(self):
+        return sorted(p.name for p in (Path(self.data) / "images").iterdir())
+
+    def test_back_is_shown_replaced_and_removed(self):
+        for color in ("red", "blue"):
+            self.assertEqual(self.back(picture(color)).status_code, 200)
+            url = re.search(r"/images/back-\w+", self.page("/cards"))[0]
+            with self.client.get(url) as response:
+                self.assertEqual(response.mimetype, "image/webp")
+            self.assertEqual(len(self.files()), 1)
+        self.client.post("/back/delete")
+        self.assertNotIn("/images/back-", self.page("/cards"))
+        self.assertEqual(self.files(), [])
+
+    def test_same_picture_can_be_a_back_and_a_symbol(self):
+        self.back(picture())
+        self.assertEqual(self.upload(picture()).status_code, 200)
+        self.client.post(re.search(r"/images/\w+", self.page())[0] + "/delete")
+        self.assertEqual(self.client.get("/cards.pdf", query_string=self.SETTINGS).status_code, 200)
+
+    def test_bad_back(self):
+        self.assertEqual(self.back(b"nope").status_code, 400)
+        self.assertEqual(self.client.post("/back").status_code, 400)
+
+    def test_plan(self):
+        self.upload(picture())
+        plan = self.client.get("/print", query_string=self.SETTINGS).json
+        self.assertEqual(plan, {"per_sheet": 6, "sheets": 10, "back": False, "missing": 56})
+
+    def test_pdf_pages(self):
+        for pages in (10, 20):  # without, then with a back
+            response = self.client.get("/cards.pdf", query_string=self.SETTINGS)
+            self.assertEqual(response.mimetype, "application/pdf")
+            self.assertEqual(response.data.count(b"/Type /Page "), pages)
+            self.assertNotIn(b"DeviceRGB", response.data)
+            self.back(picture())
+
+    def test_bad_settings(self):
+        for bad in (
+            {"paper": "A99"},
+            {"diameter": "nan"},
+            {"diameter": ""},
+            {"diameter": 29},
+            {"tolerance": -1},
+            {"paper": "custom"},
+        ):
+            with self.subTest(bad):
+                settings = {**self.SETTINGS, **bad}
+                for path in ("/print", "/cards.pdf"):
+                    self.assertEqual(self.client.get(path, query_string=settings).status_code, 400)
 
 
 class LiveUpdateTests(WebCase):

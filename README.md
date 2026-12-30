@@ -27,6 +27,18 @@ The image listens on 8080, stores everything in `/data` and needs `DOBBLE_PASSWO
 behind an HTTPS proxy that sets `X-Forwarded-For` and `X-Forwarded-Proto`. Keep it to one server
 process: changes are guarded and announced within it.
 
+## Printing
+
+On the Cards page, add a back image if you want one, then choose the paper (ISO, or custom in
+cm), the card diameter (cm), the cutting tolerance (space between cards, mm) and the page
+margin (mm). The PDF fits as many cards as it can on each sheet, in a grid or in staggered
+rows, whichever holds more. Print it at 100%, on both sides if there is a back,
+flipped on the long edge.
+
+Backs are printed past the cut by half the tolerance, 3 mm at most, so set a tolerance of a
+few millimeters. Colors are converted to CMYK for FOGRA39, the usual European standard for
+coated paper; its profile is in `dobble/profiles`. Slots without a photo print as numbered colors.
+
 ## How it works
 
 Changes appear at once for everyone. Each open page listens to `/events` (server-sent events),
@@ -40,8 +52,8 @@ Empty slots show a numbered color. Each slot can hold an idea, a note on which p
 look for; bulk uploads fill slots without an idea first. Dragging a slot onto another swaps the two,
 so no other symbol on the cards changes.
 
-The Collection page gathers photos and ideas; the Cards page has the seed, the card size and
-the deck. Categories group the slots on the Collection page only. A slot keeps its number when it moves to another
+The Collection page gathers photos and ideas; the Cards page has the seed, the card size, printing
+and the deck. Categories group the slots on the Collection page only. A slot keeps its number when it moves to another
 category, and deleting a category keeps its photos and ideas.
 
 | Symbols per card | Images needed = cards |

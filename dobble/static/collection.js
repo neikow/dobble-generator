@@ -1,4 +1,4 @@
-import { hide, hold, refresh, release, show, showError, showSignedOut } from "./live.js";
+import { hide, hold, refresh, release, sendPicture, show, showError, showSignedOut } from "./live.js";
 
 // Listeners sit on <main> rather than on each slot: updates add, move and remove slots.
 const main = document.querySelector("main");
@@ -23,7 +23,7 @@ async function uploadAll(files, picker) {
   const failed = [];
   for (const [i, file] of files.entries()) {
     show(files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : "Uploading…");
-    const error = await send(file, slot);
+    const error = await sendPicture(urls.upload, file, slot === undefined ? {} : { slot });
     if (error) failed.push(`${file.name}: ${error}`);
   }
   uploading = false;
@@ -31,21 +31,6 @@ async function uploadAll(files, picker) {
   if (!failed.length) return hide();
   const added = files.length - failed.length;
   showError(added ? [`${added} of ${files.length} photos added.`, ...failed] : failed);
-}
-
-async function send(file, slot) {
-  const body = new FormData();
-  body.append("image", file);
-  if (slot !== undefined) body.append("slot", slot);
-  try {
-    const response = await fetch(urls.upload, { method: "POST", body });
-    if (response.ok) return null;
-    if (response.status === 401) return "you were signed out, reload the page";
-    if (response.status === 413) return "the file is too large (30 MB at most)";
-    return (await response.json()).error;
-  } catch {
-    return "upload failed, try again";
-  }
 }
 
 // --- Ideas: each is saved as soon as its field is left ---
