@@ -36,6 +36,7 @@ class State:
     ideas: dict[int, str] = field(default_factory=dict)
     categories: tuple[str, ...] = DEFAULT_CATEGORIES
     slot_categories: dict[int, str] = field(default_factory=dict)  # slots without one are absent
+    back: SlotImage | None = None  # printed on the back of every card
 
     def image(self, slot: int) -> SlotImage | None:
         return self.slots[slot] if slot < len(self.slots) else None
@@ -61,7 +62,15 @@ class Store:
             for key in ("ideas", "slot_categories")
         )
         categories = tuple(raw.get("categories", DEFAULT_CATEGORIES))
-        return State(raw["seed"], raw["per_card"], slots, ideas, categories, slot_categories)
+        back = SlotImage(**raw["back"]) if raw.get("back") else None
+        return State(raw["seed"], raw["per_card"], slots, ideas, categories, slot_categories, back)
+
+    def load_with_files(self) -> tuple[State, dict[str, bytes]]:
+        """Also read every image file, by image id, before anyone can delete one."""
+        with self._lock:
+            state = self.load()
+            images = [image for image in (*state.slots, state.back) if image]
+            return state, {image.id: self.path(image.id).read_bytes() for image in images}
 
     def _save(self, state: State) -> None:
         temp = self._file.with_suffix(".tmp")
@@ -126,6 +135,24 @@ class Store:
                 return
             self._save(replace(state, slots=_trimmed(slots)))
             self.path(image_id).unlink(missing_ok=True)
+
+    def set_back(self, name: str, image: Processed) -> None:
+        """Replace the back of the cards."""
+        # Its own id, and so its own file: the same picture may also be in a slot.
+        back = SlotImage(f"back-{image.id}", name, image.width, image.height, image.reach)
+        with self._lock:
+            state = self.load()
+            self.path(back.id).write_bytes(image.webp)
+            self._save(replace(state, back=back))
+            if state.back and state.back.id != back.id:
+                self.path(state.back.id).unlink(missing_ok=True)
+
+    def remove_back(self) -> None:
+        with self._lock:
+            state = self.load()
+            if state.back:
+                self._save(replace(state, back=None))
+                self.path(state.back.id).unlink(missing_ok=True)
 
     def swap(self, a: int, b: int, seen: tuple[str, str]) -> bool:
         """Exchange two slots, ideas included.

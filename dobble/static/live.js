@@ -132,10 +132,28 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) list
 addEventListener("pagehide", () => events.close());
 addEventListener("pageshow", event => { if (event.persisted) listen(); });
 
+// --- Sending one picture. Returns what went wrong, or null. ---
+
+export async function sendPicture(url, file, fields = {}) {
+  const body = new FormData();
+  body.append("image", file);
+  for (const [name, value] of Object.entries(fields)) body.append(name, value);
+  try {
+    const response = await fetch(url, { method: "POST", body });
+    if (response.ok) return null;
+    if (response.status === 401) return "you were signed out, reload the page";
+    if (response.status === 413) return "the file is too large (30 MB at most)";
+    return (await response.json()).error;
+  } catch {
+    return "upload failed, try again";
+  }
+}
+
 // --- Forms are sent in place, so the page doesn't jump back to the top ---
 
 main.addEventListener("submit", async event => {
   const form = event.target;
+  if (form.method === "get") return; // a download
   event.preventDefault();
   if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;
   const body = new URLSearchParams(new FormData(form, event.submitter));

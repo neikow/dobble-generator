@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import io
 import os
 import secrets
 import threading
@@ -16,8 +17,10 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .colors import ink_for, make_palette
 from .deck import DIFFERENCE_SETS, generate_deck, symbols_needed
-from .images import ImageError, process_image
+from .images import MAX_BACK_SIDE, ImageError, process_image
 from .layout import layout_card
+from .pdf import render_pdf
+from .sheet import CUSTOM, PAPERS, SheetError, plan_sheet
 from .store import Store
 
 MAX_SEED = 999_999_999
@@ -168,7 +171,59 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
             colors=_colors(total),
             sizes={k: symbols_needed(k) for k in DIFFERENCE_SETS},
             max_seed=MAX_SEED,
+            papers=PAPERS,
+            custom=CUSTOM,
         )
+
+    @app.get("/print")
+    def print_plan():
+        """What the PDF would contain with these settings."""
+        try:
+            sheet = plan_sheet(request.args)
+        except SheetError as error:
+            return {"error": str(error)}, 400
+        state = store.load()
+        total = symbols_needed(state.per_card)
+        missing = sum(not state.image(slot) for slot in range(total))
+        return {
+            "per_sheet": len(sheet.spots),
+            "sheets": sheet.count(total),
+            "back": bool(state.back),
+            "missing": missing,
+        }
+
+    @app.get("/cards.pdf")
+    def export_pdf():
+        try:
+            sheet = plan_sheet(request.args)
+        except SheetError as error:
+            abort(400, str(error))
+        state, files = store.load_with_files()
+        response = send_file(
+            io.BytesIO(render_pdf(state, files, sheet)),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"dobble-{state.seed}-{sheet.paper}-{sheet.diameter / 10:g}cm.pdf",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/back")
+    def set_back():
+        file = request.files.get("image")
+        if not file:
+            return {"error": "no file received"}, 400
+        try:
+            image = process_image(file.read(), MAX_BACK_SIDE)
+        except ImageError as error:
+            return {"error": str(error)}, 400
+        store.set_back((file.filename or "image")[:100], image)
+        return {}
+
+    @app.post("/back/delete")
+    def delete_back():
+        store.remove_back()
+        return redirect(url_for("cards"))
 
     @app.post("/deck")
     def set_deck():
@@ -238,7 +293,8 @@ def create_app(password: str | None = None, data_dir: str | Path | None = None) 
 
     @app.get("/images/<image_id>")
     def image(image_id):
-        if not any(slot and slot.id == image_id for slot in store.load().slots):
+        state = store.load()
+        if not any(known and known.id == image_id for known in (*state.slots, state.back)):
             abort(404)
         response = send_file(store.path(image_id), mimetype="image/webp")
         # The id is a hash of the content, so it can be cached forever.

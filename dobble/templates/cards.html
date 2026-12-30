@@ -21,6 +21,46 @@
   </form>
 </section>
 
+<section class="print" data-plan="{{ url_for('print_plan') }}" data-back="{{ url_for('set_back') }}">
+  <div class="back">
+    <label class="disc" {% if state.back %}title="{{ state.back.name }}"{% endif %}>
+      {% if state.back %}
+      <img src="{{ url_for('image', image_id=state.back.id) }}" alt="Back of the cards">
+      {% else %}
+      <strong aria-hidden="true">+</strong> Add back image
+      {% endif %}
+      <input class="picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+        aria-label="{{ 'Replace' if state.back else 'Add' }} the back image">
+    </label>
+    {% if state.back %}
+    <form method="post" data-confirm="Remove the back image for everyone?" action="{{ url_for('delete_back') }}">
+      <button class="quiet">Remove back</button>
+    </form>
+    {% endif %}
+  </div>
+  <form id="print" method="get" action="{{ url_for('export_pdf') }}" autocomplete="off">
+    <h2>Print</h2>
+    <div class="fields">
+      <label>Paper size
+        <select name="paper">
+          {% for name, (width, height) in papers.items() %}
+          <option value="{{ name }}" {{ "selected" if name == "A4" }}>{{ name }} ({{ width / 10 }} × {{ height / 10 }} cm)</option>
+          {% endfor %}
+          <option value="{{ custom }}">Custom…</option>
+        </select>
+      </label>
+      <label class="custom">Paper width (cm) <input name="width" type="number" min="5" max="120" step="any" value="21" required></label>
+      <label class="custom">Paper height (cm) <input name="height" type="number" min="5" max="120" step="any" value="29.7" required></label>
+      <label>Card diameter (cm) <input name="diameter" type="number" min="2" max="30" step="any" value="8.5" required></label>
+      <label>Cutting tolerance (mm) <input name="tolerance" type="number" min="0" max="20" step="any" value="2" required aria-describedby="print-help"></label>
+      <label>Page margin (mm) <input name="margin" type="number" min="0" max="50" step="any" value="5" required aria-describedby="print-help"></label>
+    </div>
+    <p id="print-help">The tolerance is the space left between cards. The margin is the edge your printer can't reach.</p>
+    <p id="plan" role="status"></p>
+    <button class="primary">Export CMYK PDF</button>
+  </form>
+</section>
+
 <div class="cards" data-deck="{{ state.seed }}-{{ state.per_card }}">
   {% for card in cards %}
   <button class="card" data-card="{{ loop.index0 }}" aria-pressed="false">
